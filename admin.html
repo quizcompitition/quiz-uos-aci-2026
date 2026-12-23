@@ -17,22 +17,27 @@
             background-size: 32px 32px;
             display: flex; justify-content: center; align-items: flex-start;
         }
-        .admin-panel {
+        .admin-panel, .login-box {
             width: 100%; max-width: 880px; background: #fff; border: 1px solid #cbd5e1;
             border-radius: 18px; padding: 28px; box-shadow: 0 18px 45px rgba(15, 41, 66, 0.12);
         }
+        .login-box { max-width: 430px; margin-top: 48px; }
         .top-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid #cbd5e1; }
+        .top-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
         h2 { margin: 0; font-size: 22px; }
         .muted { color: #64748b; font-size: 13px; margin: 4px 0 0; }
         .controls-grid { display: grid; grid-template-columns: 1fr 2fr auto; gap: 10px; margin-top: 18px; }
-        select, button {
+        input, select, button {
             padding: 11px 16px; border-radius: 10px; border: 1px solid #cbd5e1;
-            font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+            font-family: inherit; font-size: 14px; font-weight: 700;
         }
-        select { background: #f8fafc; color: #0f2942; }
-        button { border: none; color: #fff; background: #0284c7; }
+        input { width: 100%; background: #f8fafc; color: #0f2942; font-weight: 500; margin-top: 10px; outline: none; }
+        input:focus { background: #fff; border-color: #0284c7; box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15); }
+        select { background: #f8fafc; color: #0f2942; cursor: pointer; }
+        button { border: none; color: #fff; background: #0284c7; cursor: pointer; }
         .btn-green { background: #059669; }
         .btn-gold { background: #d97706; }
+        .btn-slate { background: #475569; padding: 8px 14px; font-size: 13px; }
         .danger { background: #dc2626; }
         .btn-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 14px; }
         .section-box { margin-top: 20px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px; padding: 18px; }
@@ -47,22 +52,38 @@
         }
         .q-chip.done { background: #ecfdf5; border-color: #10b981; color: #065f46; }
         .q-chip.active { outline: 2px solid #0284c7; }
+        .auth-err { color: #dc2626; font-size: 13px; font-weight: 700; margin-top: 10px; min-height: 20px; }
         @media (max-width: 700px) { .controls-grid { grid-template-columns: 1fr; } }
     </style>
     <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-database-compat.js"></script>
     <script src="questions-data.js"></script>
 </head>
 <body>
-    <div class="admin-panel">
+    <div id="login-view" class="login-box">
+        <h2 style="text-align:center;">چوونەژوورەوەی ئادمین</h2>
+        <p class="muted" style="text-align:center;">بە ئیمەیڵ و پاسۆردی Firebase بچۆ ناو پانێڵی UOS ACI</p>
+        <form onsubmit="loginAdmin(event)">
+            <input type="email" id="admin-email" placeholder="ئیمەیڵی ئادمین" autocomplete="username" required>
+            <input type="password" id="admin-password" placeholder="پاسۆرد" autocomplete="current-password" required>
+            <button type="submit" style="width:100%;margin-top:14px;">چوونە ژوورەوە</button>
+        </form>
+        <div id="login-error" class="auth-err"></div>
+    </div>
+
+    <div id="admin-panel" class="admin-panel" style="display:none;">
         <div class="top-bar">
             <div>
                 <h2>پانێڵی بەڕێوەبەری کویز (٤٥ پرسیار)</h2>
                 <p class="muted">UOS ACI Student Chapter • کاتی پرسیار: ٣٠ چرکە</p>
             </div>
-            <div style="text-align:left;">
-                <div class="muted">دۆخی ئێستا</div>
-                <strong id="admin-status" style="color:#d97706;">ئامادە</strong>
+            <div class="top-actions">
+                <div style="text-align:left;">
+                    <div class="muted" id="admin-user-email">دۆخی ئێستا</div>
+                    <strong id="admin-status" style="color:#d97706;">ئامادە</strong>
+                </div>
+                <button type="button" class="btn-slate" onclick="logoutAdmin()">چوونە دەرەوە</button>
             </div>
         </div>
 
@@ -74,7 +95,7 @@
                 <option value="Section 3: Civil Engineering Knowledge">Section 3: Civil Engineering Knowledge</option>
             </select>
             <select id="question-select"></select>
-            <button onclick="activateSelectedQuestion()">ناردنی پرسیار</button>
+            <button type="button" onclick="activateSelectedQuestion()">ناردنی پرسیار</button>
         </div>
 
         <div class="section-box" style="margin-top:14px;padding:12px 14px;">
@@ -85,9 +106,9 @@
         <h3 id="active-q-title" style="text-align:center; margin:18px 0 6px; font-size:16px; direction:ltr;">هیچ پرسیارێک نیشان نەدراوە</h3>
 
         <div class="btn-row">
-            <button class="btn-green" onclick="revealResults()">📢 ڕاگەیاندنی ئەنجامی پرسیار</button>
-            <button class="btn-gold" onclick="showFinalLeaderboard()">🏆 ڕاگەیاندنی ڕیزبەندی کۆتایی</button>
-            <button class="danger" onclick="stopQuiz()">سفرکردنەوەی سیستەم</button>
+            <button type="button" class="btn-green" onclick="revealResults()">📢 ڕاگەیاندنی ئەنجامی پرسیار</button>
+            <button type="button" class="btn-gold" onclick="showFinalLeaderboard()">🏆 ڕاگەیاندنی ڕیزبەندی کۆتایی</button>
+            <button type="button" class="danger" onclick="stopQuiz()">سفرکردنەوەی سیستەم</button>
         </div>
 
         <div class="section-box">
@@ -107,16 +128,79 @@
             authDomain: "quizuos.firebaseapp.com",
             databaseURL: "https://quizuos-default-rtdb.firebaseio.com",
             projectId: "quizuos",
-            storageBucket: "quizuos.appspot.com",
+            storageBucket: "quizuos.firebasestorage.app",
             messagingSenderId: "301015950450",
             appId: "1:301015950450:web:952648f2018e1cd9bfceeb",
             measurementId: "G-JW5HZZ82J4"
         };
         firebase.initializeApp(firebaseConfig);
+        const auth = firebase.auth();
         const db = firebase.database();
 
         let broadcastedMap = {};
         let currentActiveIndex = null;
+        let listenersAttached = false;
+
+        function requireAuth() {
+            if (!auth.currentUser) {
+                alert("سەرەتا بە ئیمەیڵ و پاسۆردی ئادمین بچۆ ژوورەوە.");
+                return false;
+            }
+            return true;
+        }
+
+        function loginAdmin(e) {
+            e.preventDefault();
+            const email = document.getElementById('admin-email').value.trim();
+            const pass = document.getElementById('admin-password').value;
+            const errEl = document.getElementById('login-error');
+            errEl.textContent = "";
+            auth.signInWithEmailAndPassword(email, pass).catch((err) => {
+                errEl.textContent = "چوونەژوورەوە سەرکەوتوو نەبوو: " + err.message;
+            });
+        }
+
+        function logoutAdmin() {
+            auth.signOut();
+        }
+
+        function attachListeners() {
+            if (listenersAttached) return;
+            listenersAttached = true;
+
+            db.ref('broadcastedQuestions').on('value', (snap) => {
+                broadcastedMap = snap.val() || {};
+                populateQuestions();
+            });
+
+            db.ref('submissions').on('value', (snap) => {
+                const data = snap.val() || {};
+                db.ref('currentQuestion').once('value', (qSnap) => {
+                    const qIdx = qSnap.val();
+                    if (qIdx !== null && qIdx !== undefined && QUIZ_QUESTIONS[qIdx]) {
+                        currentActiveIndex = qIdx;
+                        document.getElementById('active-q-title').innerText = QUIZ_QUESTIONS[qIdx].title;
+                        renderAdminView(qIdx, data);
+                        renderChips();
+                    }
+                });
+            });
+
+            db.ref('history').on('value', (snap) => renderAdminRanking(snap.val() || {}));
+        }
+
+        auth.onAuthStateChanged((user) => {
+            if (user) {
+                document.getElementById('login-view').style.display = 'none';
+                document.getElementById('admin-panel').style.display = 'block';
+                document.getElementById('admin-user-email').textContent = user.email || 'ئادمین';
+                populateQuestions();
+                attachListeners();
+            } else {
+                document.getElementById('admin-panel').style.display = 'none';
+                document.getElementById('login-view').style.display = 'block';
+            }
+        });
 
         function populateQuestions() {
             const sec = document.getElementById('section-filter').value;
@@ -154,6 +238,7 @@
         }
 
         function activateSelectedQuestion() {
+            if (!requireAuth()) return;
             const index = Number(document.getElementById('question-select').value);
             currentActiveIndex = index;
             db.ref('showLeaderboard').set(false);
@@ -169,10 +254,22 @@
             renderChips();
         }
 
-        function revealResults() { db.ref('showLeaderboard').set(false); db.ref('showResults').set(true); document.getElementById('admin-status').innerText = "ئەنجام ڕاگەیەندرا"; }
-        function showFinalLeaderboard() { db.ref('showLeaderboard').set(true); document.getElementById('admin-status').innerText = "ڕیزبەندی کۆتایی نیشان درا"; }
+        function revealResults() {
+            if (!requireAuth()) return;
+            db.ref('showLeaderboard').set(false);
+            db.ref('showResults').set(true);
+            document.getElementById('admin-status').innerText = "ئەنجام ڕاگەیەندرا";
+        }
+
+        function showFinalLeaderboard() {
+            if (!requireAuth()) return;
+            db.ref('showLeaderboard').set(true);
+            document.getElementById('admin-status').innerText = "ڕیزبەندی کۆتایی نیشان درا";
+        }
 
         function stopQuiz() {
+            if (!requireAuth()) return;
+            if (!confirm("دڵنیایت دەتەوێت هەموو وەڵام و ڕیزبەندییەکانی سیستەم سفر بکەیتەوە؟")) return;
             ['currentQuestion','showResults','showLeaderboard','submissions','history','broadcastedQuestions'].forEach(k => db.ref(k).remove());
             currentActiveIndex = null;
             broadcastedMap = {};
@@ -182,26 +279,6 @@
             document.getElementById('admin-options-view').innerHTML = "هیچ پرسیارێک کارا نییە...";
             document.getElementById('admin-ranking-view').innerHTML = "هێشتا هیچ وەڵامێک تۆمار نەکراوە...";
         }
-
-        db.ref('broadcastedQuestions').on('value', (snap) => {
-            broadcastedMap = snap.val() || {};
-            populateQuestions();
-        });
-
-        db.ref('submissions').on('value', (snap) => {
-            const data = snap.val() || {};
-            db.ref('currentQuestion').once('value', (qSnap) => {
-                const qIdx = qSnap.val();
-                if (qIdx !== null && qIdx !== undefined && QUIZ_QUESTIONS[qIdx]) {
-                    currentActiveIndex = qIdx;
-                    document.getElementById('active-q-title').innerText = QUIZ_QUESTIONS[qIdx].title;
-                    renderAdminView(qIdx, data);
-                    renderChips();
-                }
-            });
-        });
-
-        db.ref('history').on('value', (snap) => renderAdminRanking(snap.val() || {}));
 
         function renderAdminView(qIdx, submissions) {
             const q = QUIZ_QUESTIONS[qIdx], total = Object.keys(submissions).length;
