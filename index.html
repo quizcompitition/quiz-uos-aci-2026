@@ -253,9 +253,10 @@
         const db = firebase.database();
 
         const QUESTION_DURATION_SEC = 30;
+        const PRESENCE_ACTIVE_MS = 30000;
         const questions = QUIZ_QUESTIONS;
         let serverTimeOffset = 0;
-        let currentUniName = "", currentSafeKey = "", joinedTimestamp = null, timerInterval = null, heartbeatInterval = null, isTimeUp = false, activeQIndex = null, activeQuestionStartedAt = null, selectedOptionIndex = null, isLeaderboardShown = false, questionStartTime = null, isBlocked = false, listenersStarted = false, blockListenerStarted = false, resetKickListenerStarted = false, resetKickTimer = null, historyRef = null, historyCallback = null, presenceRef = null, pendingQuestionLoad = false;
+        let currentUniName = "", currentSafeKey = "", currentSessionId = "", joinedTimestamp = null, timerInterval = null, heartbeatInterval = null, isTimeUp = false, activeQIndex = null, activeQuestionStartedAt = null, selectedOptionIndex = null, isLeaderboardShown = false, questionStartTime = null, isBlocked = false, listenersStarted = false, blockListenerStarted = false, resetKickListenerStarted = false, resetKickTimer = null, historyRef = null, historyCallback = null, presenceRef = null, pendingQuestionLoad = false;
 
         db.ref('.info/serverTimeOffset').on('value', (snap) => {
             serverTimeOffset = typeof snap.val() === 'number' ? snap.val() : 0;
@@ -265,7 +266,7 @@
             return Date.now() + serverTimeOffset;
         }
         function toSafeKey(name) {
-            return name.trim().replace(/[.#$\/\[\]]/g, '_');
+            return name.trim().toLowerCase().replace(/[.#$\/\[\]]/g, '_');
         }
         function togglePassword() {
             const p = document.getElementById('room-password');
@@ -298,6 +299,7 @@
                 const nowTs = serverNow();
                 presenceRef.set({
                     uniName: currentUniName,
+                    sessionId: currentSessionId,
                     joinedAt: joinedTimestamp || nowTs,
                     lastSeen: nowTs
                 }).catch(() => {});
@@ -316,6 +318,7 @@
             pendingQuestionLoad = false;
             selectedOptionIndex = null;
             currentSafeKey = "";
+            currentSessionId = "";
             joinedTimestamp = null;
             detachHistoryListener();
             document.getElementById('user-leaderboard-container').innerHTML = "";
@@ -331,13 +334,32 @@
             if (pass === "workshop2026" && uni.trim() !== "") {
                 const cleanName = uni.trim();
                 const safeKey = toSafeKey(cleanName);
-                db.ref('blockedUsers/' + safeKey).once('value', (snap) => {
-                    if (snap.val() === true) {
+                if (!safeKey) {
+                    alert("ناوەکە دروست نییە!");
+                    return;
+                }
+
+                Promise.all([
+                    db.ref('blockedUsers/' + safeKey).once('value'),
+                    db.ref('participants/' + safeKey).once('value')
+                ]).then(([blockSnap, presSnap]) => {
+                    if (blockSnap.val() === true) {
                         alert("ئەم ناوە یان تیمە لەلایەن ئادمینەوە بلۆک کراوە!");
                         return;
                     }
+
+                    if (presSnap.exists()) {
+                        const p = presSnap.val() || {};
+                        const lastSeen = typeof p.lastSeen === 'number' ? p.lastSeen : (p.joinedAt || 0);
+                        if ((serverNow() - lastSeen) <= PRESENCE_ACTIVE_MS) {
+                            alert("ئەم ناوە ئێستا لە هۆڵی کویزدا ئۆنڵاینە! تکایە ناوێکی تر یان ناوی تیمەکە بە ڕوونی بنووسە.");
+                            return;
+                        }
+                    }
+
                     currentUniName = cleanName;
                     currentSafeKey = safeKey;
+                    currentSessionId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
                     joinedTimestamp = serverNow();
                     isBlocked = false;
                     startPresence(safeKey);
@@ -346,6 +368,8 @@
                     listenToAdminActions();
                     listenForBlock(safeKey);
                     listenForResetKick(safeKey);
+                }).catch(() => {
+                    alert("کێشەی پەیوەندی بە داتابەیسەوە هەیە؛ دووبارە هەوڵ بدەرەوە.");
                 });
             } else alert("پاسۆرد یان ناوی زانکۆ هەڵەیە!");
         }
@@ -368,6 +392,10 @@
                 if (isBlocked || !currentSafeKey || currentSafeKey !== safeKey) return;
                 if (snap.exists()) {
                     clearResetKickTimer();
+                    const p = snap.val() || {};
+                    if (p.sessionId && currentSessionId && p.sessionId !== currentSessionId) {
+                        returnToLogin("کەسێکی تر بە هەمان ناو چووە ژوورەوە؛ سێشنی تۆ داخرا.");
+                    }
                     return;
                 }
                 if (resetKickTimer) return;
