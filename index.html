@@ -226,7 +226,6 @@
     <footer>American Concrete Institute • University of Sulaimani • UOS ACI Student Chapter © 2026</footer>
 
     <script>
-        // ڕێگری سەرەتایی لە کلیکی ڕاست و کورتەڕێگاکانی DevTools (بۆ وۆرکشۆپ، نەک ئەمنیەتی ١٠٠%)
         document.addEventListener('contextmenu', (e) => e.preventDefault());
         document.addEventListener('keydown', (e) => {
             const key = e.key.toLowerCase();
@@ -256,7 +255,7 @@
         const QUESTION_DURATION_SEC = 30;
         const questions = QUIZ_QUESTIONS;
         let serverTimeOffset = 0;
-        let currentUniName = "", currentSafeKey = "", joinedTimestamp = null, timerInterval = null, heartbeatInterval = null, isTimeUp = false, activeQIndex = null, activeQuestionStartedAt = null, selectedOptionIndex = null, isLeaderboardShown = false, questionStartTime = null, isBlocked = false, listenersStarted = false, blockListenerStarted = false, resetKickListenerStarted = false, historyRef = null, historyCallback = null, presenceRef = null, pendingQuestionLoad = false;
+        let currentUniName = "", currentSafeKey = "", joinedTimestamp = null, timerInterval = null, heartbeatInterval = null, isTimeUp = false, activeQIndex = null, activeQuestionStartedAt = null, selectedOptionIndex = null, isLeaderboardShown = false, questionStartTime = null, isBlocked = false, listenersStarted = false, blockListenerStarted = false, resetKickListenerStarted = false, resetKickTimer = null, historyRef = null, historyCallback = null, presenceRef = null, pendingQuestionLoad = false;
 
         db.ref('.info/serverTimeOffset').on('value', (snap) => {
             serverTimeOffset = typeof snap.val() === 'number' ? snap.val() : 0;
@@ -265,7 +264,6 @@
         function serverNow() {
             return Date.now() + serverTimeOffset;
         }
-
         function toSafeKey(name) {
             return name.trim().replace(/[.#$\/\[\]]/g, '_');
         }
@@ -273,7 +271,14 @@
             const p = document.getElementById('room-password');
             p.type = p.type === "password" ? "text" : "password";
         }
+        function clearResetKickTimer() {
+            if (resetKickTimer) {
+                clearTimeout(resetKickTimer);
+                resetKickTimer = null;
+            }
+        }
         function stopPresence() {
+            clearResetKickTimer();
             if (heartbeatInterval) {
                 clearInterval(heartbeatInterval);
                 heartbeatInterval = null;
@@ -360,10 +365,27 @@
             if (resetKickListenerStarted) return;
             resetKickListenerStarted = true;
             db.ref('participants/' + safeKey).on('value', (snap) => {
-                if (isBlocked) return;
-                if (!snap.exists() && currentSafeKey === safeKey) {
-                    returnToLogin("سیستەم لەلایەن ئادمینەوە سفر کرایەوە؛ تکایە دووبارە بچۆرەوە ژوورەوە.");
+                if (isBlocked || !currentSafeKey || currentSafeKey !== safeKey) return;
+                if (snap.exists()) {
+                    clearResetKickTimer();
+                    return;
                 }
+                if (resetKickTimer) return;
+                resetKickTimer = setTimeout(async () => {
+                    resetKickTimer = null;
+                    if (isBlocked || !currentSafeKey || currentSafeKey !== safeKey) return;
+                    try {
+                        const [pSnap, qSnap] = await Promise.all([
+                            db.ref('participants/' + safeKey).once('value'),
+                            db.ref('currentQuestion').once('value')
+                        ]);
+                        if (!pSnap.exists() && qSnap.val() === null) {
+                            returnToLogin("سیستەم لەلایەن ئادمینەوە سفر کرایەوە؛ تکایە دووبارە بچۆرەوە ژوورەوە.");
+                        } else if (!pSnap.exists()) {
+                            startPresence(safeKey);
+                        }
+                    } catch (_) {}
+                }, 2500);
             });
         }
         window.addEventListener('pagehide', () => {
@@ -376,9 +398,24 @@
             if (!currentSafeKey || isBlocked) return;
             if (document.visibilityState === 'visible') {
                 startPresence(currentSafeKey);
-                if (activeQIndex !== null && activeQuestionStartedAt && !isLeaderboardShown) {
-                    syncTimerToServer();
-                }
+                db.ref('currentQuestion').once('value', (snap) => {
+                    const qIdx = snap.val();
+                    if (typeof qIdx === 'number' && questions[qIdx] && activeQIndex !== qIdx) {
+                        activeQIndex = qIdx;
+                        selectedOptionIndex = null;
+                        pendingQuestionLoad = true;
+                        db.ref('questionStartedAt').once('value', (tsSnap) => {
+                            const ts = tsSnap.val();
+                            if (typeof ts === 'number') {
+                                activeQuestionStartedAt = ts;
+                                pendingQuestionLoad = false;
+                                loadQuestionForUser(qIdx);
+                            }
+                        });
+                    } else if (activeQIndex !== null && activeQuestionStartedAt && !isLeaderboardShown) {
+                        syncTimerToServer();
+                    }
+                });
             }
         });
         function detachHistoryListener() {
