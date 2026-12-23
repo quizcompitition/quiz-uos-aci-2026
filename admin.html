@@ -38,13 +38,17 @@
         .btn-green { background: #059669; }
         .btn-gold { background: #d97706; }
         .btn-slate { background: #475569; padding: 8px 14px; font-size: 13px; }
+        .btn-sm { padding: 6px 12px; font-size: 12.5px; border-radius: 8px; }
         .danger { background: #dc2626; }
+        .action-group { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
         .btn-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 14px; }
         .section-box { margin-top: 20px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px; padding: 18px; }
         .admin-opt { padding: 12px 14px; margin-bottom: 8px; border-radius: 10px; background: #fff; border: 1px solid #cbd5e1; font-size: 14px; direction: ltr; text-align: left; }
         .lb-table { width: 100%; border-collapse: collapse; font-size: 14px; background: #fff; border-radius: 10px; overflow: hidden; }
         .lb-table th, .lb-table td { padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: center; }
         .lb-table th { background: #e2e8f0; }
+        .badge-active { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+        .badge-blocked { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
         .q-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
         .q-chip {
             padding: 5px 10px; border-radius: 8px; font-size: 12.5px; font-weight: 700;
@@ -108,7 +112,13 @@
         <div class="btn-row">
             <button type="button" class="btn-green" onclick="revealResults()">📢 ڕاگەیاندنی ئەنجامی پرسیار</button>
             <button type="button" class="btn-gold" onclick="showFinalLeaderboard()">🏆 ڕاگەیاندنی ڕیزبەندی کۆتایی</button>
+            <button type="button" class="btn-slate" onclick="resetScoresOnly()">🧹 سفرکردنەوەی خاڵەکان</button>
             <button type="button" class="danger" onclick="stopQuiz()">سفرکردنەوەی سیستەم</button>
+        </div>
+
+        <div class="section-box">
+            <h4 style="margin:0 0 10px;">لیستی بەشداربووانی ئۆنڵاین</h4>
+            <div id="admin-participants-view" class="muted">هێشتا هیچ کەسێک ئۆنڵاین نییە...</div>
         </div>
 
         <div class="section-box">
@@ -117,7 +127,7 @@
         </div>
 
         <div class="section-box">
-            <h4 style="margin:0 0 10px;">پوختەی ڕیزبەندی کۆتایی</h4>
+            <h4 style="margin:0 0 10px;">پوختەی ڕیزبەندی کۆتایی (بەپێی ڕاست، هەڵە و کات)</h4>
             <div id="admin-ranking-view" class="muted">هێشتا هیچ وەڵامێک تۆمار نەکراوە...</div>
         </div>
     </div>
@@ -137,9 +147,14 @@
         const auth = firebase.auth();
         const db = firebase.database();
 
+        const ONLINE_TIMEOUT_MS = 25000;
         let broadcastedMap = {};
+        let participantsMap = {};
+        let blockedMap = {};
+        let submissionsMap = {};
         let currentActiveIndex = null;
         let listenersAttached = false;
+        let presenceRefreshInterval = null;
 
         function requireAuth() {
             if (!auth.currentUser) {
@@ -149,19 +164,52 @@
             return true;
         }
 
-        function loginAdmin(e) {
+        async function loginAdmin(e) {
             e.preventDefault();
             const email = document.getElementById('admin-email').value.trim();
             const pass = document.getElementById('admin-password').value;
             const errEl = document.getElementById('login-error');
             errEl.textContent = "";
-            auth.signInWithEmailAndPassword(email, pass).catch((err) => {
+            try {
+                await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL);
+                await auth.signInWithEmailAndPassword(email, pass);
+            } catch (err) {
                 errEl.textContent = "چوونەژوورەوە سەرکەوتوو نەبوو: " + err.message;
-            });
+            }
         }
 
-        function logoutAdmin() {
-            auth.signOut();
+        function detachListeners() {
+            if (!listenersAttached) return;
+            db.ref('broadcastedQuestions').off();
+            db.ref('participants').off();
+            db.ref('blockedUsers').off();
+            db.ref('submissions').off();
+            db.ref('currentQuestion').off();
+            db.ref('history').off();
+            listenersAttached = false;
+            if (presenceRefreshInterval) {
+                clearInterval(presenceRefreshInterval);
+                presenceRefreshInterval = null;
+            }
+        }
+
+        async function logoutAdmin() {
+            detachListeners();
+            try {
+                await auth.signOut();
+            } catch (_) {}
+        }
+
+        function syncActiveQuestionDisplay() {
+            if (currentActiveIndex === null || currentActiveIndex === undefined || !QUIZ_QUESTIONS[currentActiveIndex]) {
+                document.getElementById('active-q-title').innerText = "هیچ پرسیارێک نیشان نەدراوە";
+                document.getElementById('admin-options-view').innerHTML = "هیچ پرسیارێک کارا نییە...";
+                renderChips();
+                return;
+            }
+            document.getElementById('active-q-title').innerText = QUIZ_QUESTIONS[currentActiveIndex].title;
+            renderAdminView(currentActiveIndex, submissionsMap);
+            renderChips();
         }
 
         function attachListeners() {
@@ -173,21 +221,33 @@
                 populateQuestions();
             });
 
+            db.ref('participants').on('value', (snap) => {
+                participantsMap = snap.val() || {};
+                renderParticipantsList();
+            });
+
+            db.ref('blockedUsers').on('value', (snap) => {
+                blockedMap = snap.val() || {};
+                renderParticipantsList();
+            });
+
+            db.ref('currentQuestion').on('value', (snap) => {
+                const qIdx = snap.val();
+                currentActiveIndex = (typeof qIdx === 'number' && QUIZ_QUESTIONS[qIdx]) ? qIdx : null;
+                syncActiveQuestionDisplay();
+            });
+
             db.ref('submissions').on('value', (snap) => {
-                const data = snap.val() || {};
-                db.ref('currentQuestion').once('value', (qSnap) => {
-                    const qIdx = qSnap.val();
-                    if (qIdx !== null && qIdx !== undefined && QUIZ_QUESTIONS[qIdx]) {
-                        currentActiveIndex = qIdx;
-                        document.getElementById('active-q-title').innerText = QUIZ_QUESTIONS[qIdx].title;
-                        renderAdminView(qIdx, data);
-                        renderChips();
-                    }
-                });
+                submissionsMap = snap.val() || {};
+                syncActiveQuestionDisplay();
             });
 
             db.ref('history').on('value', (snap) => renderAdminRanking(snap.val() || {}));
+
+            presenceRefreshInterval = setInterval(renderParticipantsList, 5000);
         }
+
+        auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
 
         auth.onAuthStateChanged((user) => {
             if (user) {
@@ -197,10 +257,76 @@
                 populateQuestions();
                 attachListeners();
             } else {
+                detachListeners();
                 document.getElementById('admin-panel').style.display = 'none';
                 document.getElementById('login-view').style.display = 'block';
             }
         });
+
+        function formatJoinTime(ts) {
+            if (typeof ts !== 'number') return '--';
+            return new Date(ts).toLocaleTimeString('ku-IQ', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        }
+
+        function kickParticipant(safeKey) {
+            if (!requireAuth()) return;
+            if (!confirm("ئەم بەشداربووە لە لیستی ئۆنلاین دەردەکرێت (بێ بلۆککردن). بەردەوام بم؟")) return;
+            db.ref('participants/' + safeKey).remove();
+        }
+
+        function toggleBlockUser(safeKey, isBlocked) {
+            if (!requireAuth()) return;
+            if (isBlocked) {
+                db.ref('blockedUsers/' + safeKey).remove();
+            } else {
+                if (!confirm("دڵنیایت دەتەوێت ئەم بەشداربووە بلۆک بکەیت و دەری بکەیت؟")) return;
+                db.ref('blockedUsers/' + safeKey).set(true);
+                db.ref('submissions/' + safeKey).remove();
+                db.ref('participants/' + safeKey).remove();
+            }
+        }
+
+        function renderParticipantsList() {
+            const container = document.getElementById('admin-participants-view');
+            const now = Date.now();
+            const keys = Array.from(new Set([
+                ...Object.keys(participantsMap || {}),
+                ...Object.keys(blockedMap || {}).filter(k => blockedMap[k] === true)
+            ]));
+            const rows = keys.map((key) => {
+                const p = participantsMap[key] || {};
+                const lastSeen = typeof p.lastSeen === 'number' ? p.lastSeen : (p.joinedAt || 0);
+                const isBlocked = blockedMap[key] === true;
+                const isOnline = Boolean(participantsMap && participantsMap[key]) && (now - lastSeen <= ONLINE_TIMEOUT_MS);
+                return {
+                    key,
+                    name: p.uniName || key,
+                    joinedAt: p.joinedAt,
+                    isBlocked,
+                    isOnline
+                };
+            }).filter(r => r.isOnline || r.isBlocked)
+              .sort((a, b) => (b.joinedAt || 0) - (a.joinedAt || 0));
+
+            if (!rows.length) {
+                container.innerHTML = "هێشتا هیچ کەسێک ئۆنڵاین نییە...";
+                return;
+            }
+            let html = `<table class="lb-table"><thead><tr><th>#</th><th style="text-align:right;">ناوی زانکۆ / تیم</th><th>کاتی چوونەژوورەوە</th><th>دۆخ</th><th>کردار</th></tr></thead><tbody>`;
+            rows.forEach((r, idx) => {
+                const badge = r.isBlocked
+                    ? `<span class="badge-blocked">بلۆککراو</span>`
+                    : `<span class="badge-active">ئۆنڵاین</span>`;
+                const blockBtn = r.isBlocked
+                    ? `<button type="button" class="btn-green btn-sm" onclick="toggleBlockUser('${r.key}', true)">لابردنی بلۆک</button>`
+                    : `<button type="button" class="danger btn-sm" onclick="toggleBlockUser('${r.key}', false)">بلۆککردن</button>`;
+                const kickBtn = r.isOnline
+                    ? `<button type="button" class="btn-slate btn-sm" onclick="kickParticipant('${r.key}')">دەرکردن لە لیست</button>`
+                    : "";
+                html += `<tr><td>${idx + 1}</td><td style="text-align:right;font-weight:700;">${r.name}</td><td>${formatJoinTime(r.joinedAt)}</td><td>${badge}</td><td><div class="action-group">${kickBtn}${blockBtn}</div></td></tr>`;
+            });
+            container.innerHTML = html + "</tbody></table>";
+        }
 
         function populateQuestions() {
             const sec = document.getElementById('section-filter').value;
@@ -237,21 +363,27 @@
             });
         }
 
-        function activateSelectedQuestion() {
+        async function activateSelectedQuestion() {
             if (!requireAuth()) return;
             const index = Number(document.getElementById('question-select').value);
             currentActiveIndex = index;
-            db.ref('showLeaderboard').set(false);
-            db.ref('currentQuestion').set(index);
-            db.ref('showResults').set(false);
-            db.ref('submissions').remove();
-            db.ref('broadcastedQuestions/' + index).set(true);
-
-            document.getElementById('admin-status').innerText = `پرسیاری ${index + 1} کارا کرا`;
-            document.getElementById('admin-status').style.color = "#059669";
-            document.getElementById('active-q-title').innerText = QUIZ_QUESTIONS[index].title;
-            renderAdminView(index, {});
-            renderChips();
+            submissionsMap = {};
+            try {
+                await db.ref().update({
+                    showLeaderboard: false,
+                    currentQuestion: index,
+                    questionStartedAt: firebase.database.ServerValue.TIMESTAMP,
+                    showResults: false,
+                    submissions: null,
+                    ['broadcastedQuestions/' + index]: true
+                });
+                broadcastedMap[index] = true;
+                document.getElementById('admin-status').innerText = `پرسیاری ${index + 1} کارا کرا`;
+                document.getElementById('admin-status').style.color = "#059669";
+                syncActiveQuestionDisplay();
+            } catch (err) {
+                alert("هەڵە لە ناردنی پرسیار: " + err.message);
+            }
         }
 
         function revealResults() {
@@ -267,25 +399,68 @@
             document.getElementById('admin-status').innerText = "ڕیزبەندی کۆتایی نیشان درا";
         }
 
-        function stopQuiz() {
+        async function resetScoresOnly() {
             if (!requireAuth()) return;
-            if (!confirm("دڵنیایت دەتەوێت هەموو وەڵام و ڕیزبەندییەکانی سیستەم سفر بکەیتەوە؟")) return;
-            ['currentQuestion','showResults','showLeaderboard','submissions','history','broadcastedQuestions'].forEach(k => db.ref(k).remove());
-            currentActiveIndex = null;
-            broadcastedMap = {};
-            populateQuestions();
-            document.getElementById('admin-status').innerText = "سیستەم سفرکرایەوە";
-            document.getElementById('active-q-title').innerText = "هیچ پرسیارێک نیشان نەدراوە";
-            document.getElementById('admin-options-view').innerHTML = "هیچ پرسیارێک کارا نییە...";
-            document.getElementById('admin-ranking-view').innerHTML = "هێشتا هیچ وەڵامێک تۆمار نەکراوە...";
+            if (!confirm("دڵنیایت دەتەوێت تەنها خاڵ و مێژووی وەڵامەکانی هەموو تیمەکان سفر بکەیتەوە؟")) return;
+            try {
+                await db.ref().update({
+                    history: null,
+                    submissions: null,
+                    showResults: null,
+                    showLeaderboard: null
+                });
+                submissionsMap = {};
+                renderAdminRanking({});
+                syncActiveQuestionDisplay();
+                document.getElementById('admin-status').innerText = "خاڵەکان سفرکرانەوە";
+                document.getElementById('admin-status').style.color = "#d97706";
+            } catch (err) {
+                alert("هەڵە لە سفرکردنەوەی خاڵەکان (Rules بپشکنە): " + err.message);
+            }
+        }
+
+        async function stopQuiz() {
+            if (!requireAuth()) return;
+            if (!confirm("دڵنیایت دەتەوێت هەموو وەڵام، بەشداربوو و ڕیزبەندییەکانی سیستەم سفر بکەیتەوە؟")) return;
+            try {
+                await db.ref().update({
+                    currentQuestion: null,
+                    questionStartedAt: null,
+                    showResults: null,
+                    showLeaderboard: null,
+                    submissions: null,
+                    history: null,
+                    broadcastedQuestions: null,
+                    participants: null
+                });
+                currentActiveIndex = null;
+                broadcastedMap = {};
+                participantsMap = {};
+                submissionsMap = {};
+                populateQuestions();
+                renderParticipantsList();
+                renderAdminRanking({});
+                syncActiveQuestionDisplay();
+                document.getElementById('admin-status').innerText = "سیستەم سفرکرایەوە";
+                document.getElementById('admin-status').style.color = "#dc2626";
+            } catch (err) {
+                alert("هەڵە لە سفرکردنەوەی سیستەم (Rules بپشکنە): " + err.message);
+            }
         }
 
         function renderAdminView(qIdx, submissions) {
             const q = QUIZ_QUESTIONS[qIdx], total = Object.keys(submissions).length;
             let html = "";
             q.options.forEach((opt, idx) => {
-                let voters = [];
-                for (let key in submissions) if (submissions[key].answerIndex === idx) voters.push(submissions[key].uniName);
+                const voters = [];
+                for (let key in submissions) {
+                    if (submissions[key].answerIndex === idx) {
+                        const sec = (typeof submissions[key].durationSec === 'number')
+                            ? ` (${submissions[key].durationSec.toFixed(1)}s)`
+                            : "";
+                        voters.push(submissions[key].uniName + sec);
+                    }
+                }
                 const pct = total > 0 ? Math.round((voters.length / total) * 100) : 0;
                 const style = idx === q.answer ? "background:#ecfdf5;border-color:#10b981;" : "background:#fff;";
                 html += `<div class="admin-opt" style="${style}">
@@ -298,22 +473,28 @@
         }
 
         function renderAdminRanking(history) {
-            let ranking = [];
+            const ranking = [];
             for (let userKey in history) {
-                const answers = history[userKey]; let uniName = userKey, correctCount = 0, wrongCount = 0;
+                const answers = history[userKey];
+                let uniName = userKey, correctCount = 0, wrongCount = 0, totalTime = 0;
                 for (let qIdx in answers) if (answers[qIdx]) {
                     uniName = answers[qIdx].uniName || uniName;
                     if (answers[qIdx].isCorrect) correctCount++; else wrongCount++;
+                    totalTime += (typeof answers[qIdx].durationSec === 'number') ? answers[qIdx].durationSec : 30;
                 }
-                ranking.push({ uniName, correct: correctCount, wrong: wrongCount });
+                ranking.push({ uniName, correct: correctCount, wrong: wrongCount, totalTime });
             }
-            ranking.sort((a, b) => (b.correct !== a.correct) ? b.correct - a.correct : a.wrong - b.wrong);
+            ranking.sort((a, b) => {
+                if (b.correct !== a.correct) return b.correct - a.correct;
+                if (a.wrong !== b.wrong) return a.wrong - b.wrong;
+                return a.totalTime - b.totalTime;
+            });
             const container = document.getElementById('admin-ranking-view');
             if (!ranking.length) { container.innerHTML = "هێشتا هیچ وەڵامێک تۆمار نەکراوە..."; return; }
-            let html = `<table class="lb-table"><thead><tr><th>پلە</th><th style="text-align:right;">ناوی زانکۆ / تیم</th><th>ڕاست ✓</th><th>هەڵە ✕</th></tr></thead><tbody>`;
+            let html = `<table class="lb-table"><thead><tr><th>پلە</th><th style="text-align:right;">ناوی زانکۆ / تیم</th><th>ڕاست ✓</th><th>هەڵە ✕</th><th>کات</th></tr></thead><tbody>`;
             ranking.forEach((item, index) => {
                 const medal = index === 0 ? "🥇" : index === 1 ? "🥈" : index === 2 ? "🥉" : (index + 1);
-                html += `<tr><td><strong>${medal}</strong></td><td style="text-align:right;">${item.uniName}</td><td style="color:#059669;font-weight:700;">${item.correct}</td><td style="color:#dc2626;font-weight:700;">${item.wrong}</td></tr>`;
+                html += `<tr><td><strong>${medal}</strong></td><td style="text-align:right;">${item.uniName}</td><td style="color:#059669;font-weight:700;">${item.correct}</td><td style="color:#dc2626;font-weight:700;">${item.wrong}</td><td>${item.totalTime.toFixed(1)}s</td></tr>`;
             });
             container.innerHTML = html + "</tbody></table>";
         }
