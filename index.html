@@ -226,6 +226,20 @@
     <footer>American Concrete Institute • University of Sulaimani • UOS ACI Student Chapter © 2026</footer>
 
     <script>
+        // ڕێگری سەرەتایی لە کلیکی ڕاست و کورتەڕێگاکانی DevTools (بۆ وۆرکشۆپ، نەک ئەمنیەتی ١٠٠%)
+        document.addEventListener('contextmenu', (e) => e.preventDefault());
+        document.addEventListener('keydown', (e) => {
+            const key = e.key.toLowerCase();
+            if (
+                e.key === 'F12' ||
+                (e.ctrlKey && e.shiftKey && (key === 'i' || key === 'j' || key === 'c')) ||
+                (e.metaKey && e.altKey && (key === 'i' || key === 'j' || key === 'c')) ||
+                (e.ctrlKey && key === 'u')
+            ) {
+                e.preventDefault();
+            }
+        });
+
         const firebaseConfig = {
             apiKey: "AIzaSyBX7jCnarT2n8fQCLUTvFbmd0xP6C_hbRU",
             authDomain: "quizuos.firebaseapp.com",
@@ -281,9 +295,7 @@
                     uniName: currentUniName,
                     joinedAt: joinedTimestamp || nowTs,
                     lastSeen: nowTs
-                }).catch((err) => {
-                    console.warn("Presence write failed:", err && err.message ? err.message : err);
-                });
+                }).catch(() => {});
             };
 
             presenceRef.onDisconnect().remove().catch(() => {});
@@ -566,11 +578,13 @@
             document.getElementById('phase-badge').className = "status-badge announced";
             document.getElementById('phase-badge').innerText = "QUIZ RESULTS ANNOUNCED";
             const q = questions[activeQIndex];
+            if (!q) return;
             db.ref('submissions').once('value', (snap) => {
                 const submissions = snap.val() || {}, total = Object.keys(submissions).length;
                 for (let i = 0; i < q.options.length; i++) {
                     const btn = document.getElementById('opt-btn-' + i), pctEl = document.getElementById('pct-' + i), tag = document.getElementById('voter-tag-' + i);
-                    tag.innerHTML = ""; btn.classList.remove('correct', 'wrong');
+                    if (tag) tag.innerHTML = "";
+                    if (btn) btn.classList.remove('correct', 'wrong');
                     let voters = [];
                     for (let key in submissions) if (submissions[key].answerIndex === i) voters.push(submissions[key].uniName);
                     const pct = total > 0 ? Math.round((voters.length / total) * 100) : 0;
@@ -578,9 +592,11 @@
                         pctEl.style.display = "inline-block";
                         pctEl.textContent = i === q.answer ? `✓ Correct • ${pct}%` : (selectedOptionIndex === i ? `✕ Selected • ${pct}%` : `${pct}%`);
                     }
-                    if (i === q.answer) btn.classList.add('correct');
-                    else if (selectedOptionIndex === i) btn.classList.add('wrong');
-                    if (voters.length > 0) tag.innerHTML = "بەشداربووان: " + voters.join('، ');
+                    if (btn) {
+                        if (i === q.answer) btn.classList.add('correct');
+                        else if (selectedOptionIndex === i) btn.classList.add('wrong');
+                    }
+                    if (tag && voters.length > 0) tag.innerHTML = "بەشداربووان: " + voters.join('، ');
                 }
                 const expBox = document.getElementById('explanation-box');
                 if (q.explanation) { expBox.innerHTML = `<strong>Explanation:</strong> ${q.explanation}`; expBox.style.display = "block"; }
