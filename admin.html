@@ -477,7 +477,7 @@
 
         async function stopQuiz() {
             if (!requireAuth()) return;
-            if (!confirm("دڵنیایت دەتەوێت هەموو وەڵام، بەشداربوو و ڕیزبەندییەکانی سیستەم سفر بکەیتەوە؟")) return;
+            if (!confirm("دڵنیایت دەتەوێت هەموو وەڵام، بەشداربوو و ڕیزبەندییەکانی سیستەم سفر بکەیتەوە و هەمووان دەربکرێن؟")) return;
 
             const updates = {
                 currentQuestion: null,
@@ -488,7 +488,9 @@
                 submissions: null,
                 history: null,
                 broadcastedQuestions: null,
-                participants: null
+                participants: null,
+                scoreResetAt: null,
+                systemResetId: firebase.database.ServerValue.TIMESTAMP
             };
 
             try {
@@ -516,7 +518,7 @@
             renderParticipantsList();
             renderAdminRanking({});
             syncActiveQuestionDisplay();
-            document.getElementById('admin-status').innerText = "سیستەم سفرکرایەوە";
+            document.getElementById('admin-status').innerText = "سیستەم سفرکرایەوە و هەمووان دەرکران";
             document.getElementById('admin-status').style.color = "#dc2626";
         }
 
