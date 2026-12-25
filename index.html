@@ -530,7 +530,8 @@
         let selectedOptionIndex = null, isLeaderboardShown = false, isAll45SummaryShown = false, questionStartTime = null;
         let isBlocked = false, listenersStarted = false, blockListenerStarted = false, resetKickListenerStarted = false, resetKickTimer = null;
         let historyRef = null, historyCallback = null, all45HistoryRef = null, all45HistoryCallback = null, presenceRef = null;
-        let pendingQuestionLoad = false, scoreResetInitialized = false;
+        let pendingQuestionLoad = false, scoreResetInitialized = false, lastScoreResetAt = null;
+        let systemResetInitialized = false, lastSystemResetId = null;
         let latestHistoryCache = {};
 
         db.ref('.info/serverTimeOffset').on('value', (snap) => {
@@ -550,6 +551,10 @@
         }
 
         function backupKey(safeKey) { return `uos_quiz_backup_${safeKey}`; }
+        function clearUserLocalBackup(safeKey) {
+            if (!safeKey) return;
+            try { localStorage.removeItem(backupKey(safeKey)); } catch (_) {}
+        }
         function getLocalBackup(safeKey) {
             if (!safeKey) return {};
             try { return JSON.parse(localStorage.getItem(backupKey(safeKey)) || '{}'); } catch (_) { return {}; }
@@ -646,6 +651,8 @@
         function returnToLogin(message) {
             if (timerInterval) clearInterval(timerInterval);
             stopPresence();
+            clearUserLocalBackup(currentSafeKey);
+            try { sessionStorage.clear(); } catch (_) {}
             isTimeUp = true; activeQIndex = null; activeQuestionStartedAt = null; pendingQuestionLoad = false;
             selectedOptionIndex = null; isLeaderboardShown = false; isAll45SummaryShown = false;
             currentSafeKey = ""; currentSessionId = ""; joinedTimestamp = null;
@@ -739,7 +746,7 @@
                         if (!pSnap.exists() && qSnap.val() === null && resetSnap.val() === null) returnToLogin(t('kickedReset'));
                         else if (!pSnap.exists()) startPresence(safeKey);
                     } catch (_) {}
-                }, 2500);
+                }, 1200);
             });
         }
         window.addEventListener('pagehide', stopPresence);
@@ -833,10 +840,34 @@
         }
         function listenToAdminActions() {
             if (listenersStarted) return; listenersStarted = true;
+            db.ref('systemResetId').on('value', (snap) => {
+                const val = snap.val();
+                if (!systemResetInitialized) {
+                    systemResetInitialized = true;
+                    lastSystemResetId = val;
+                    return;
+                }
+                if (val !== null && val !== lastSystemResetId) {
+                    lastSystemResetId = val;
+                    if (currentSafeKey) {
+                        isBlocked = false;
+                        returnToLogin(t('kickedReset'));
+                    }
+                }
+            });
             db.ref('scoreResetAt').on('value', (snap) => {
-                if (isBlocked || !currentSafeKey) return;
-                if (!scoreResetInitialized) { scoreResetInitialized = true; return; }
-                if (snap.val() !== null) showWaitingScreen();
+                const val = snap.val();
+                if (!scoreResetInitialized) {
+                    scoreResetInitialized = true;
+                    lastScoreResetAt = val;
+                    return;
+                }
+                if (val !== null && val !== lastScoreResetAt) {
+                    lastScoreResetAt = val;
+                    if (currentSafeKey && !isBlocked) {
+                        showWaitingScreen();
+                    }
+                }
             });
             db.ref('showAll45Summary').on('value', (snap) => {
                 if (isBlocked || !currentSafeKey) return;
