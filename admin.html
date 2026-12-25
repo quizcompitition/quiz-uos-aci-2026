@@ -112,6 +112,7 @@
         <div class="btn-row">
             <button type="button" class="btn-green" onclick="revealResults()">📢 ڕاگەیاندنی ئەنجامی پرسیار</button>
             <button type="button" class="btn-gold" onclick="showFinalLeaderboard()">🏆 ڕاگەیاندنی ڕیزبەندی کۆتایی</button>
+            <button type="button" class="btn-slate" onclick="showAll45Summary()">📋 ئەنجامی هەر ٤٥ پرسیار</button>
             <button type="button" class="btn-slate" onclick="resetScoresOnly()">🧹 سفرکردنەوەی خاڵەکان</button>
             <button type="button" class="danger" onclick="stopQuiz()">سفرکردنەوەی سیستەم</button>
         </div>
@@ -371,6 +372,7 @@
             try {
                 await db.ref().update({
                     showLeaderboard: false,
+                    showAll45Summary: false,
                     currentQuestion: index,
                     questionStartedAt: firebase.database.ServerValue.TIMESTAMP,
                     showResults: false,
@@ -386,66 +388,136 @@
             }
         }
 
-        function revealResults() {
+        async function revealResults() {
             if (!requireAuth()) return;
-            db.ref('showLeaderboard').set(false);
-            db.ref('showResults').set(true);
-            document.getElementById('admin-status').innerText = "ئەنجام ڕاگەیەندرا";
+            try {
+                await db.ref().update({
+                    showLeaderboard: false,
+                    showAll45Summary: false,
+                    showResults: true
+                });
+                document.getElementById('admin-status').innerText = "ئەنجام ڕاگەیەندرا";
+                document.getElementById('admin-status').style.color = "#059669";
+            } catch (err) {
+                alert("هەڵە لە ڕاگەیاندنی ئەنجام: " + err.message);
+            }
         }
 
-        function showFinalLeaderboard() {
+        async function showFinalLeaderboard() {
             if (!requireAuth()) return;
-            db.ref('showLeaderboard').set(true);
-            document.getElementById('admin-status').innerText = "ڕیزبەندی کۆتایی نیشان درا";
+            try {
+                await db.ref().update({
+                    showAll45Summary: false,
+                    showLeaderboard: true
+                });
+                document.getElementById('admin-status').innerText = "ڕیزبەندی کۆتایی نیشان درا";
+                document.getElementById('admin-status').style.color = "#d97706";
+            } catch (err) {
+                alert("هەڵە لە نیشاندانی ڕیزبەندی کۆتایی: " + err.message);
+            }
+        }
+
+        async function showAll45Summary() {
+            if (!requireAuth()) return;
+            try {
+                await db.ref().update({
+                    showLeaderboard: false,
+                    showResults: false,
+                    showAll45Summary: true
+                });
+                document.getElementById('admin-status').innerText = "ئەنجامی هەر ٤٥ پرسیار نیشان درا";
+                document.getElementById('admin-status').style.color = "#0284c7";
+            } catch (err) {
+                alert("هەڵە لە نیشاندانی ئەنجامی ٤٥ پرسیار (Rules بپشکنە): " + err.message);
+            }
         }
 
         async function resetScoresOnly() {
             if (!requireAuth()) return;
-            if (!confirm("دڵنیایت دەتەوێت تەنها خاڵ و مێژووی وەڵامەکانی هەموو تیمەکان سفر بکەیتەوە؟")) return;
+            if (!confirm("دڵنیایت دەتەوێت خاڵەکان و نیشانەی پرسیارە پەخشکراوەکان سفر بکەیتەوە و بەشداربووان بگەڕێنەوە چاوەڕوانی؟")) return;
+
+            const updates = {
+                history: null,
+                submissions: null,
+                showResults: null,
+                showLeaderboard: null,
+                showAll45Summary: null,
+                currentQuestion: null,
+                questionStartedAt: null,
+                broadcastedQuestions: null,
+                scoreResetAt: firebase.database.ServerValue.TIMESTAMP
+            };
+
             try {
-                await db.ref().update({
-                    history: null,
-                    submissions: null,
-                    showResults: null,
-                    showLeaderboard: null
-                });
-                submissionsMap = {};
-                renderAdminRanking({});
-                syncActiveQuestionDisplay();
-                document.getElementById('admin-status').innerText = "خاڵەکان سفرکرانەوە";
-                document.getElementById('admin-status').style.color = "#d97706";
-            } catch (err) {
-                alert("هەڵە لە سفرکردنەوەی خاڵەکان (Rules بپشکنە): " + err.message);
+                await db.ref().update(updates);
+            } catch (_) {
+                const failed = [];
+                for (const [path, val] of Object.entries(updates)) {
+                    try {
+                        await db.ref(path).set(val);
+                    } catch (err) {
+                        failed.push(`${path}: ${err.code || err.message}`);
+                    }
+                }
+                if (failed.length) {
+                    alert("هەندێک بەش بەهۆی Rulesەوە نەسڕدرانەوە:\n" + failed.join("\n"));
+                    return;
+                }
             }
+
+            broadcastedMap = {};
+            submissionsMap = {};
+            currentActiveIndex = null;
+            populateQuestions();
+            renderAdminRanking({});
+            syncActiveQuestionDisplay();
+            document.getElementById('admin-status').innerText = "خاڵ و پرسیارەکان سفرکرانەوە";
+            document.getElementById('admin-status').style.color = "#d97706";
         }
 
         async function stopQuiz() {
             if (!requireAuth()) return;
             if (!confirm("دڵنیایت دەتەوێت هەموو وەڵام، بەشداربوو و ڕیزبەندییەکانی سیستەم سفر بکەیتەوە؟")) return;
+
+            const updates = {
+                currentQuestion: null,
+                questionStartedAt: null,
+                showResults: null,
+                showLeaderboard: null,
+                showAll45Summary: null,
+                submissions: null,
+                history: null,
+                broadcastedQuestions: null,
+                participants: null
+            };
+
             try {
-                await db.ref().update({
-                    currentQuestion: null,
-                    questionStartedAt: null,
-                    showResults: null,
-                    showLeaderboard: null,
-                    submissions: null,
-                    history: null,
-                    broadcastedQuestions: null,
-                    participants: null
-                });
-                currentActiveIndex = null;
-                broadcastedMap = {};
-                participantsMap = {};
-                submissionsMap = {};
-                populateQuestions();
-                renderParticipantsList();
-                renderAdminRanking({});
-                syncActiveQuestionDisplay();
-                document.getElementById('admin-status').innerText = "سیستەم سفرکرایەوە";
-                document.getElementById('admin-status').style.color = "#dc2626";
-            } catch (err) {
-                alert("هەڵە لە سفرکردنەوەی سیستەم (Rules بپشکنە): " + err.message);
+                await db.ref().update(updates);
+            } catch (_) {
+                const failed = [];
+                for (const [path, val] of Object.entries(updates)) {
+                    try {
+                        await db.ref(path).set(val);
+                    } catch (err) {
+                        failed.push(`${path}: ${err.code || err.message}`);
+                    }
+                }
+                if (failed.length) {
+                    alert("هەندێک بەش بەهۆی Rulesەوە نەسڕدرانەوە:\n" + failed.join("\n"));
+                    return;
+                }
             }
+
+            currentActiveIndex = null;
+            broadcastedMap = {};
+            participantsMap = {};
+            submissionsMap = {};
+            populateQuestions();
+            renderParticipantsList();
+            renderAdminRanking({});
+            syncActiveQuestionDisplay();
+            document.getElementById('admin-status').innerText = "سیستەم سفرکرایەوە";
+            document.getElementById('admin-status').style.color = "#dc2626";
         }
 
         function renderAdminView(qIdx, submissions) {
