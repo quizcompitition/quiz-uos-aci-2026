@@ -191,14 +191,43 @@
         @media (max-width: 640px) {
             body { background-attachment: scroll; }
             .header-bar {
-                padding: 12px 14px; gap: 10px;
-                display: grid; grid-template-columns: 1fr 1fr; align-items: center;
+                padding: 10px 12px;
+                gap: 8px;
+                display: flex;
+                flex-direction: row;
+                align-items: center;
+                justify-content: space-between;
+                flex-wrap: nowrap;
             }
-            .brand-group { gap: 8px; min-width: 0; }
-            .logo-frame { width: 64px; height: 64px; }
-            .brand-title { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-            .brand-sub { font-size: 9.5px; line-height: 1.25; }
-            .header-actions { grid-column: 1 / -1; justify-content: center; }
+            .brand-group {
+                gap: 6px;
+                min-width: 0;
+                flex: 1 1 auto;
+            }
+            .brand-group:last-child {
+                justify-content: flex-end;
+            }
+            .logo-frame {
+                width: 44px;
+                height: 44px;
+            }
+            .brand-title {
+                font-size: 11px;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .brand-sub {
+                display: none;
+            }
+            .header-actions {
+                grid-column: auto;
+                flex-shrink: 0;
+            }
+            .theme-btn {
+                padding: 6px 9px;
+                font-size: 11px;
+            }
             .lang-grid { grid-template-columns: 1fr; }
             .card { padding: 22px 18px; }
         }
@@ -961,7 +990,6 @@
             const stats = getUserStatsForCertificate();
             const isKu = currentLang === 'ku';
 
-            // Background
             const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
             grad.addColorStop(0, '#0f2942');
             grad.addColorStop(0.55, '#133b5c');
@@ -969,7 +997,6 @@
             ctx.fillStyle = grad;
             ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-            // Inner frame
             ctx.strokeStyle = '#f59e0b';
             ctx.lineWidth = 6;
             ctx.strokeRect(36, 36, canvas.width - 72, canvas.height - 72);
@@ -978,7 +1005,6 @@
             ctx.lineWidth = 2;
             ctx.strokeRect(52, 52, canvas.width - 104, canvas.height - 104);
 
-            // Logos if loaded
             const uosImg = document.getElementById('img-uos');
             const aciImg = document.getElementById('img-aci');
             if (uosImg && uosImg.complete && uosImg.naturalWidth > 0) {
@@ -1005,12 +1031,10 @@
                 canvas.width / 2, 305
             );
 
-            // Participant Name
             ctx.fillStyle = '#fbbf24';
             ctx.font = '700 52px "IBM Plex Sans Arabic", sans-serif';
             ctx.fillText(stats.uniName, canvas.width / 2, 405);
 
-            // Stats boxes
             const boxes = [
                 { label: isKu ? 'پلەی کۆتایی' : 'Final Rank', value: stats.rankText },
                 { label: isKu ? 'وەڵامی ڕاست' : 'Correct', value: toDigits(stats.correct) },
